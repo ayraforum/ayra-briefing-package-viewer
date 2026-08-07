@@ -78,6 +78,7 @@ class Document:
     labels: list[str]
     order: int
     kind: str = "markdown"
+    link_paths: list[str] | None = None
 
 
 @dataclass
@@ -137,24 +138,61 @@ def slug(text: str, fallback: str = "item") -> str:
 
 
 WIKILINK_INDEX: dict[str, str] = {}
+RESOLUTION_LINK_INDEX: dict[str, str] = {}
+DOCUMENT_TITLE_LINK_INDEX: dict[str, str] = {}
+HREF_TITLE_INDEX: dict[str, str] = {}
+
+
+def document_resolution_ids(doc: Document) -> set[str]:
+    """Return resolution identifiers that establish this document as their target."""
+    identity_text = "\n".join((doc.title, doc.rel_path))
+    ids = {
+        match.upper()
+        for match in re.findall(r"\b20\d{2}-\d{2}-\d{3}\b", identity_text, flags=re.IGNORECASE)
+    }
+    ids.update(
+        match.upper()
+        for match in re.findall(
+            r"Resolution\s+ID\s*\|\s*([A-Z][A-Z0-9]*(?:-[A-Z0-9]+)+)",
+            doc.body_md,
+            flags=re.IGNORECASE,
+        )
+    )
+    return ids
 
 
 def register_wikilinks(package: "Package") -> None:
     """Map document paths (and bare filenames) to in-viewer anchors so wikilinks resolve."""
     WIKILINK_INDEX.clear()
+    RESOLUTION_LINK_INDEX.clear()
+    DOCUMENT_TITLE_LINK_INDEX.clear()
+    HREF_TITLE_INDEX.clear()
     ambiguous: set[str] = set()
+    ambiguous_titles: set[str] = set()
     for section in package.sections:
         for doc in section.documents:
             href = f"#{section.id}/{doc.id}"
-            stem = re.sub(r"\.(md|pdf)$", "", doc.rel_path, flags=re.IGNORECASE).lower()
-            WIKILINK_INDEX.setdefault(stem, href)
-            base = stem.split("/")[-1]
-            if base in WIKILINK_INDEX and WIKILINK_INDEX[base] != href:
-                ambiguous.add(base)
-            else:
-                WIKILINK_INDEX.setdefault(base, href)
+            HREF_TITLE_INDEX[href] = doc.title
+            for link_path in doc.link_paths or [doc.rel_path]:
+                stem = re.sub(r"\.(md|pdf)$", "", link_path, flags=re.IGNORECASE).lower()
+                WIKILINK_INDEX.setdefault(stem, href)
+                base = stem.split("/")[-1]
+                if base in WIKILINK_INDEX and WIKILINK_INDEX[base] != href:
+                    ambiguous.add(base)
+                else:
+                    WIKILINK_INDEX.setdefault(base, href)
+            for resolution_id in document_resolution_ids(doc):
+                RESOLUTION_LINK_INDEX.setdefault(resolution_id, href)
+            title_key = doc.title.strip().casefold()
+            if len(title_key) >= 8 and len(title_key.split()) >= 2:
+                if title_key in DOCUMENT_TITLE_LINK_INDEX and DOCUMENT_TITLE_LINK_INDEX[title_key] != href:
+                    ambiguous_titles.add(title_key)
+                else:
+                    DOCUMENT_TITLE_LINK_INDEX.setdefault(title_key, href)
     for base in ambiguous:
         WIKILINK_INDEX.pop(base, None)
+    for title in ambiguous_titles:
+        DOCUMENT_TITLE_LINK_INDEX.pop(title, None)
 
 
 def resolve_wikilink(target: str) -> str | None:
@@ -188,15 +226,50 @@ def inline(text: str, highlight: bool = True) -> str:
 
     def wikilink(match: re.Match) -> str:
         target = match.group(1)
-        label = match.group(2) if match.lastindex and match.lastindex >= 2 and match.group(2) else target.split("/")[-1]
         href = resolve_wikilink(target)
+        label = (
+            match.group(2)
+            if match.lastindex and match.lastindex >= 2 and match.group(2)
+            else HREF_TITLE_INDEX.get(href or "", target.split("/")[-1])
+        )
         if href:
             return keep(f'<a href="{href}">{label}</a>')
         return label
 
     out = re.sub(r"\[\[([^\]|]+)\|([^\]]+)\]\]", wikilink, out)
     out = re.sub(r"\[\[([^\]]+)\]\]", wikilink, out)
-    out = re.sub(r"\[([^\]]+)\]\(([^)]+)\)", r'<a href="\2">\1</a>', out)
+
+    def markdown_link(match: re.Match) -> str:
+        return keep(f'<a href="{match.group(2)}">{match.group(1)}</a>')
+
+    out = re.sub(r"\[([^\]]+)\]\(([^)]+)\)", markdown_link, out)
+    if RESOLUTION_LINK_INDEX:
+        resolution_pattern = re.compile(
+            r"\b(" + "|".join(re.escape(key) for key in sorted(RESOLUTION_LINK_INDEX, key=len, reverse=True)) + r")\b",
+            flags=re.IGNORECASE,
+        )
+
+        def resolution_link(match: re.Match) -> str:
+            href = RESOLUTION_LINK_INDEX[match.group(1).upper()]
+            return keep(f'<a class="resolution-link" href="{href}">{match.group(0)}</a>')
+
+        out = resolution_pattern.sub(resolution_link, out)
+    if DOCUMENT_TITLE_LINK_INDEX:
+        title_pattern = re.compile(
+            r"(?<!\w)("
+            + "|".join(
+                re.escape(key)
+                for key in sorted(DOCUMENT_TITLE_LINK_INDEX, key=len, reverse=True)
+            )
+            + r")(?!\w)",
+            flags=re.IGNORECASE,
+        )
+
+        def document_title_link(match: re.Match) -> str:
+            href = DOCUMENT_TITLE_LINK_INDEX[match.group(1).casefold()]
+            return keep(f'<a class="supporting-material-link" href="{href}">{match.group(0)}</a>')
+
+        out = title_pattern.sub(document_title_link, out)
     if highlight:
         out = re.sub(
             r"\[([^\]\[]{1,44})\](?!\()",
@@ -489,6 +562,7 @@ def load_document(root: Path, source: DocumentSource | Path) -> Document:
             labels=source.labels or [],
             order=source.order if source.order is not None else doc_order({}, path),
             kind="pdf",
+            link_paths=[source.rel_path, path_rel_or_display(root, path)],
         )
 
     frontmatter, body = strip_frontmatter(path.read_text(encoding="utf-8"))
@@ -502,6 +576,7 @@ def load_document(root: Path, source: DocumentSource | Path) -> Document:
         summary=str(source.summary or frontmatter.get("summary") or first_paragraph(body)),
         labels=source.labels if source.labels is not None else frontmatter_labels(frontmatter),
         order=source.order if source.order is not None else doc_order(frontmatter, path),
+        link_paths=[source.rel_path, path_rel_or_display(root, path)],
     )
 
 
@@ -849,15 +924,15 @@ def build_section_panels(section: Section) -> str:
     for doc in section.documents:
         label_text = " ".join(doc.labels)
         search_blob = esc(" ".join([doc.title, doc.rel_path, doc.summary, label_text, md_to_text(doc.body_md), doc.kind]).lower())
-        summary = f'<p class="doc-summary">{esc(doc.summary)}</p>' if doc.summary else ""
+        summary = f'<p class="doc-summary">{inline(doc.summary)}</p>' if doc.summary else ""
         labels = classification_strip(doc.labels)
         if doc.kind == "pdf":
             panels.append(
                 f"""
 <section class="panel" id="{esc(doc.id)}" hidden data-search="{search_blob}">
   <div class="panel-head">
-    <h2>{esc(doc.title)}</h2>
-    <p class="source-path"><span>Source</span> {esc(doc.rel_path)}</p>
+    <h2>{inline(doc.title)}</h2>
+    <p class="source-path"><span>Source</span> {inline(doc.rel_path)}</p>
   </div>
   {labels}
   {summary}
@@ -881,8 +956,8 @@ def build_section_panels(section: Section) -> str:
             f"""
 <section class="panel" id="{esc(doc.id)}" hidden data-search="{search_blob}">
   <div class="panel-head">
-    <h2>{esc(doc.title)}</h2>
-    <p class="source-path"><span>Source</span> {esc(doc.rel_path)}</p>
+    <h2>{inline(doc.title)}</h2>
+    <p class="source-path"><span>Source</span> {inline(doc.rel_path)}</p>
   </div>
   {labels}
   {summary}
