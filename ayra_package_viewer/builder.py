@@ -218,7 +218,15 @@ def inline(text: str, highlight: bool = True) -> str:
     out = re.sub(
         r"\{\{[^}]+\}\}",
         lambda m: keep(
-            f'<span class="merge">{esc(m.group(0))}</span>' if highlight else esc(m.group(0))
+            (
+                f'<span class="merge confirmation-needed">{esc(m.group(0))}</span>'
+                if m.group(0)[2:].lstrip().upper().startswith(
+                    ("CONFIRMATION NEEDED", "WORK IN PROGRESS")
+                )
+                else f'<span class="merge">{esc(m.group(0))}</span>'
+            )
+            if highlight
+            else esc(m.group(0))
         ),
         out,
     )
@@ -1035,6 +1043,10 @@ blockquote.callout-resolution > p:first-child {
 .merge {
   background: #fdeef5; border: 1px dashed var(--magenta); border-radius: 4px;
   padding: 0 4px; color: #b00f57; font-size: 0.92em; white-space: nowrap;
+}
+.merge.confirmation-needed {
+  background: #fff0f0; border-color: #b42318; color: #b42318; font-weight: 700;
+  white-space: normal;
 }
 .top {
   position: sticky; top: 0; z-index: 10;

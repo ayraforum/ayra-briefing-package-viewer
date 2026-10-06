@@ -1,7 +1,7 @@
 import unittest
 from pathlib import Path
 
-from ayra_package_viewer.builder import Document, Package, Section, build_html
+from ayra_package_viewer.builder import Document, Package, Section, build_html, inline
 
 
 def document(identifier: str, title: str, body: str, order: int) -> Document:
@@ -17,6 +17,16 @@ def document(identifier: str, title: str, body: str, order: int) -> Document:
 
 
 class ResolutionLinkTests(unittest.TestCase):
+    def test_confirmation_needed_placeholder_uses_red_warning_class(self) -> None:
+        rendered = inline("{{CONFIRMATION NEEDED: hours per week or month}}")
+
+        self.assertIn('class="merge confirmation-needed"', rendered)
+
+    def test_work_in_progress_placeholder_uses_red_warning_class(self) -> None:
+        rendered = inline("{{WORK IN PROGRESS: DO NOT CIRCULATE}}")
+
+        self.assertIn('class="merge confirmation-needed"', rendered)
+
     def test_plain_resolution_ids_link_to_the_resolution_panel(self) -> None:
         index = document(
             "doc-index",
