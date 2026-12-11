@@ -305,17 +305,26 @@ def render_list(lines: list[str], highlight: bool) -> str:
         if not match:
             continue
         indent = len(match.group(1).replace("\t", "    "))
-        parsed.append((indent, match.group(2)[0].isdigit(), match.group(3)))
+        marker = match.group(2)
+        number = int(marker[:-1]) if marker[0].isdigit() else None
+        parsed.append((indent, number is not None, number, match.group(3)))
+
+    def open_tag(tag: str, number: int | None) -> str:
+        # Keep the author's numbering when an ordered list doesn't start at 1,
+        # e.g. agenda items split by blank lines or other content.
+        if tag == "ol" and number is not None and number != 1:
+            return f'<ol start="{number}">'
+        return f"<{tag}>"
 
     out: list[str] = []
     stack: list[tuple[int, str]] = []
-    for indent, ordered, text in parsed:
+    for indent, ordered, number, text in parsed:
         tag = "ol" if ordered else "ul"
         if not stack:
-            out.append(f"<{tag}>")
+            out.append(open_tag(tag, number))
             stack.append((indent, tag))
         elif indent > stack[-1][0]:
-            out.append(f"<{tag}>")
+            out.append(open_tag(tag, number))
             stack.append((indent, tag))
         else:
             out.append("</li>")
