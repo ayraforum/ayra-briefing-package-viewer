@@ -420,7 +420,7 @@ def render_markdown(markdown: str, highlight: bool = True, anchor_prefix: str = 
             html.append(render_list(block, highlight))
             continue
 
-        paragraph = [line.strip()]
+        raw = [line]
         i += 1
         while (
             i < len(lines)
@@ -431,9 +431,18 @@ def render_markdown(markdown: str, highlight: bool = True, anchor_prefix: str = 
             and not re.match(r"^\s*>\s?", lines[i])
             and not ("|" in lines[i] and i + 1 < len(lines) and is_table_separator(lines[i + 1]))
         ):
-            paragraph.append(lines[i].strip())
+            raw.append(lines[i])
             i += 1
-        html.append("<p>" + inline(" ".join(paragraph), highlight) + "</p>")
+        # Markdown hard line break: a line ending in two or more spaces (or a
+        # backslash) keeps the next line on a new line, e.g. signature blocks.
+        joined = ""
+        for n, part in enumerate(raw):
+            hard = n < len(raw) - 1 and (part.endswith("  ") or part.rstrip(" ").endswith("\\"))
+            text = part.strip()
+            if hard and text.endswith("\\"):
+                text = text[:-1].rstrip()
+            joined += text + ("\x01" if hard else (" " if n < len(raw) - 1 else ""))
+        html.append("<p>" + inline(joined, highlight).replace("\x01", "<br>") + "</p>")
     return "\n".join(html)
 
 
