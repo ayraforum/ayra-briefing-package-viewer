@@ -62,7 +62,7 @@ PLACEHOLDER_WORDS = re.compile(
     r"name|link|date|phase|deadline|status|bracket|sender|owner|class|council|member",
     re.I,
 )
-LIST_LINE = re.compile(r"^(\s*)([-*]|\d+\.)\s+(.*)$")
+LIST_LINE = re.compile(r"^(\s*)([-*]|\d+[A-Za-z]?\.)\s+(.*)$")
 HEADING_LINE = re.compile(r"^(#{1,6})\s+(.+?)\s*$")
 FENCE_LINE = re.compile(r"^(`{3,})(.*)$")
 PACKAGE_FILE_SUFFIXES = {".md", ".pdf"}
@@ -306,8 +306,17 @@ def render_list(lines: list[str], highlight: bool) -> str:
             continue
         indent = len(match.group(1).replace("\t", "    "))
         marker = match.group(2)
-        number = int(marker[:-1]) if marker[0].isdigit() else None
-        parsed.append((indent, number is not None, number, match.group(3)))
+        label = None
+        number = None
+        if marker[0].isdigit():
+            digits = re.match(r"\d+", marker).group(0)
+            if marker[:-1] == digits:
+                number = int(digits)
+            else:
+                # Sub-numbered item such as "3A.": browsers can't number it,
+                # so print the label in the marker gutter ourselves.
+                label = marker
+        parsed.append((indent, marker[0].isdigit(), number, label, match.group(3)))
 
     def open_tag(tag: str, number: int | None) -> str:
         # Keep the author's numbering when an ordered list doesn't start at 1,
@@ -318,7 +327,7 @@ def render_list(lines: list[str], highlight: bool) -> str:
 
     out: list[str] = []
     stack: list[tuple[int, str]] = []
-    for indent, ordered, number, text in parsed:
+    for indent, ordered, number, label, text in parsed:
         tag = "ol" if ordered else "ul"
         if not stack:
             out.append(open_tag(tag, number))
@@ -331,7 +340,14 @@ def render_list(lines: list[str], highlight: bool) -> str:
             while len(stack) > 1 and indent < stack[-1][0]:
                 _, closing = stack.pop()
                 out.append(f"</{closing}></li>")
-        out.append("<li>" + inline(text, highlight))
+        if label:
+            out.append(
+                '<li style="list-style:none">'
+                f'<span style="display:inline-block;width:2.2em;margin-left:-2.2em">{esc(label)}</span>'
+                + inline(text, highlight)
+            )
+        else:
+            out.append("<li>" + inline(text, highlight))
     if parsed:
         out.append("</li>")
     while stack:
