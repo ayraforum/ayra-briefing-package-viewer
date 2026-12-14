@@ -365,7 +365,33 @@ def is_table_separator(line: str) -> bool:
 
 
 def split_table_row(line: str) -> list[str]:
-    return [cell.strip() for cell in line.strip().strip("|").split("|")]
+    # Split on "|" but not inside [[wikilink|label]], so labelled links work in tables.
+    row = line.strip()
+    if row.startswith("|"):
+        row = row[1:]
+    if row.endswith("|") and not row.endswith("\\|"):
+        row = row[:-1]
+    cells, current, depth, i = [], [], 0, 0
+    while i < len(row):
+        if row.startswith("[[", i):
+            depth += 1
+            current.append("[[")
+            i += 2
+            continue
+        if row.startswith("]]", i) and depth:
+            depth -= 1
+            current.append("]]")
+            i += 2
+            continue
+        ch = row[i]
+        if ch == "|" and depth == 0:
+            cells.append("".join(current).strip())
+            current = []
+        else:
+            current.append(ch)
+        i += 1
+    cells.append("".join(current).strip())
+    return cells
 
 
 def heading_anchor(text: str, prefix: str = "") -> str:
