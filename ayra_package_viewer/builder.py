@@ -49,6 +49,8 @@ def load_classification_levels() -> dict[str, dict[str, Any]]:
         levels[label] = {
             "visible_label": str(item.get("visible_label") or label),
             "description": str(item["description"]),
+            # Reader-facing line shown on documents; "description" is guidance for authors.
+            "reader_text": str(item.get("reader_text") or item["description"]),
             "value": float(item["value"]),
         }
     if "PUBLIC" not in levels:
@@ -832,7 +834,7 @@ def compact_label_badges(labels: list[str]) -> str:
 
 def classification_badge(label: str, class_name: str = "label") -> str:
     level = CLASSIFICATION_LEVELS[label]
-    description = level["description"]
+    description = level["reader_text"]
     visible_label = level["visible_label"]
     return (
         f'<span class="classification-badge {class_name} label-{slug(label)}" '
@@ -851,7 +853,7 @@ def classification_strip(labels: list[str]) -> str:
     label = primary_label(labels)
     if not label:
         return ""
-    descriptions = " ".join(CLASSIFICATION_LEVELS[item]["description"] for item in labels)
+    descriptions = " ".join(CLASSIFICATION_LEVELS[item]["reader_text"] for item in labels)
     return (
         f'<div class="classification-strip strip-{slug(label)}">'
         f'<div class="classification-strip-label">{compact_label_badges(labels)}</div>'
@@ -923,18 +925,17 @@ def build_classification_reference() -> str:
             f"""
 <article class="classification-card">
   <div>{classification_badge(label)}</div>
-  <p>{esc(level["description"])}</p>
-  <small>Sensitivity value: {level["value"]}</small>
+  <p>{esc(level["reader_text"])}</p>
 </article>"""
         )
     return f"""
 <section>
   <h2>Classification Levels</h2>
-  <p>Use these labels to distinguish the handling rule for the overall package from the classification of individual documents inside it.</p>
+  <p>Every document carries one of these labels. It tells you who may see it.</p>
 </section>
 <section>
   <h2>How to read the labels</h2>
-  <p>The package label is the outer envelope: it tells the recipient how the delivered package should be handled. A document label describes the specific item and may be less restricted, including public material inside a Board-confidential package.</p>
+  <p>The label on the package as a whole tells you how to handle the whole file. A document inside it can carry a less restricted label, so a public document can sit inside a confidential package. When in doubt, follow the package label.</p>
 </section>
 <section class="classification-grid">
   {''.join(rows)}
