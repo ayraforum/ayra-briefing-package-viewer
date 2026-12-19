@@ -3,30 +3,42 @@
     "label": "PUBLIC",
     "visible_label": "PUBLIC",
     "description": "Public. Use for material that can be shared outside Ayra without additional restriction.",
-    "value": 0
+    "value": 0,
+    "reader_text": "Public. Can be shared outside Ayra."
   },
   {
     "label": "CONFIDENTIAL:STAFF",
     "visible_label": "CONFIDENTIAL:STAFF",
     "description": "Confidential to Ayra staff. Use for operational material intended for Ayra staff, not members or public audiences.",
-    "value": 1.3
+    "value": 1.3,
+    "reader_text": "Confidential to Ayra staff. Not for Members or the public."
   },
   {
     "label": "CONFIDENTIAL:AYRA",
     "visible_label": "CONFIDENTIAL:AYRA",
     "description": "Confidential to all Ayra Members and Ayra Staff. Use for member-accessible Ayra material that should not be public.",
-    "value": 1.1
+    "value": 1.1,
+    "reader_text": "Confidential to Ayra Members and staff. Don't share it outside Ayra."
   },
   {
     "label": "CONFIDENTIAL:MEMBER",
     "visible_label": "CONFIDENTIAL:MEMBER",
     "description": "Confidential member-related material. Use when the material identifies, assesses, or depends on a particular member relationship.",
-    "value": 1.2
+    "value": 1.2,
+    "reader_text": "Confidential. It concerns a particular Member. Don't share it beyond the people it was sent to."
   },
   {
     "label": "CONFIDENTIAL:BOARD",
     "visible_label": "CONFIDENTIAL:BOARD",
     "description": "Confidential to the Board. Use for material restricted to Board review, deliberation, or decision-making.",
-    "value": 1.4
+    "value": 1.4,
+    "reader_text": "Confidential to the Board. For Directors and the Secretary only. Don't forward it."
+  },
+  {
+    "label": "CONFIDENTIAL:EXECUTIVE",
+    "visible_label": "CONFIDENTIAL:EXECUTIVE",
+    "description": "For the Executive Director. Board members may request access when needed.",
+    "value": 1.35,
+    "reader_text": "For the Executive Director. Board members may request access when needed. Do not forward."
   }
 ]

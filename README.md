@@ -51,6 +51,10 @@ Readers can click any classification indicator to open the classification refere
 
 When `sections` is present, those sections appear first and use their configured titles/descriptions. Other top-level folders containing Markdown are still discovered automatically and added as additional cards. Set `"auto_discover_sections": false` to make the config list exclusive.
 
+Set `"show_authoring_metadata": false` to omit source-path labels and the build-instructions link from the delivered viewer. Navigation and document links continue to work; the default is `true`. The separate authoring-instructions file is still generated for local use.
+
+Set `"simple_reading_layout": true` for a compact Start page, previous/next paper links, and collapsed optional explanations beginning at a `## Reference:` heading. The default is `false`. Required content must appear before that heading.
+
 ## Config values
 
 ```json

@@ -49,6 +49,8 @@ def load_classification_levels() -> dict[str, dict[str, Any]]:
         levels[label] = {
             "visible_label": str(item.get("visible_label") or label),
             "description": str(item["description"]),
+            # Reader-facing line shown on documents; "description" is guidance for authors.
+            "reader_text": str(item.get("reader_text") or item["description"]),
             "value": float(item["value"]),
         }
     if "PUBLIC" not in levels:
@@ -62,7 +64,7 @@ PLACEHOLDER_WORDS = re.compile(
     r"name|link|date|phase|deadline|status|bracket|sender|owner|class|council|member",
     re.I,
 )
-LIST_LINE = re.compile(r"^(\s*)([-*]|\d+\.)\s+(.*)$")
+LIST_LINE = re.compile(r"^(\s*)([-*]|\d+[A-Za-z]?\.)\s+(.*)$")
 HEADING_LINE = re.compile(r"^(#{1,6})\s+(.+?)\s*$")
 FENCE_LINE = re.compile(r"^(`{3,})(.*)$")
 PACKAGE_FILE_SUFFIXES = {".md", ".pdf"}
@@ -120,6 +122,8 @@ class Package:
     landing_md: str
     landing_intro: str
     sections: list[Section]
+    show_authoring_metadata: bool = True
+    simple_reading_layout: bool = False
 
 
 def esc(text: Any) -> str:
@@ -305,24 +309,49 @@ def render_list(lines: list[str], highlight: bool) -> str:
         if not match:
             continue
         indent = len(match.group(1).replace("\t", "    "))
-        parsed.append((indent, match.group(2)[0].isdigit(), match.group(3)))
+        marker = match.group(2)
+        label = None
+        number = None
+        if marker[0].isdigit():
+            digits = re.match(r"\d+", marker).group(0)
+            if marker[:-1] == digits:
+                number = int(digits)
+            else:
+                # Sub-numbered item such as "3A.": browsers can't number it,
+                # so print the label in the marker gutter ourselves.
+                label = marker
+        parsed.append((indent, marker[0].isdigit(), number, label, match.group(3)))
+
+    def open_tag(tag: str, number: int | None) -> str:
+        # Keep the author's numbering when an ordered list doesn't start at 1,
+        # e.g. agenda items split by blank lines or other content.
+        if tag == "ol" and number is not None and number != 1:
+            return f'<ol start="{number}">'
+        return f"<{tag}>"
 
     out: list[str] = []
     stack: list[tuple[int, str]] = []
-    for indent, ordered, text in parsed:
+    for indent, ordered, number, label, text in parsed:
         tag = "ol" if ordered else "ul"
         if not stack:
-            out.append(f"<{tag}>")
+            out.append(open_tag(tag, number))
             stack.append((indent, tag))
         elif indent > stack[-1][0]:
-            out.append(f"<{tag}>")
+            out.append(open_tag(tag, number))
             stack.append((indent, tag))
         else:
             out.append("</li>")
             while len(stack) > 1 and indent < stack[-1][0]:
                 _, closing = stack.pop()
                 out.append(f"</{closing}></li>")
-        out.append("<li>" + inline(text, highlight))
+        if label:
+            out.append(
+                '<li style="list-style:none">'
+                f'<span style="display:inline-block;width:2.2em;margin-left:-2.2em">{esc(label)}</span>'
+                + inline(text, highlight)
+            )
+        else:
+            out.append("<li>" + inline(text, highlight))
     if parsed:
         out.append("</li>")
     while stack:
@@ -338,7 +367,33 @@ def is_table_separator(line: str) -> bool:
 
 
 def split_table_row(line: str) -> list[str]:
-    return [cell.strip() for cell in line.strip().strip("|").split("|")]
+    # Split on "|" but not inside [[wikilink|label]], so labelled links work in tables.
+    row = line.strip()
+    if row.startswith("|"):
+        row = row[1:]
+    if row.endswith("|") and not row.endswith("\\|"):
+        row = row[:-1]
+    cells, current, depth, i = [], [], 0, 0
+    while i < len(row):
+        if row.startswith("[[", i):
+            depth += 1
+            current.append("[[")
+            i += 2
+            continue
+        if row.startswith("]]", i) and depth:
+            depth -= 1
+            current.append("]]")
+            i += 2
+            continue
+        ch = row[i]
+        if ch == "|" and depth == 0:
+            cells.append("".join(current).strip())
+            current = []
+        else:
+            current.append(ch)
+        i += 1
+    cells.append("".join(current).strip())
+    return cells
 
 
 def heading_anchor(text: str, prefix: str = "") -> str:
@@ -420,7 +475,7 @@ def render_markdown(markdown: str, highlight: bool = True, anchor_prefix: str = 
             html.append(render_list(block, highlight))
             continue
 
-        paragraph = [line.strip()]
+        raw = [line]
         i += 1
         while (
             i < len(lines)
@@ -431,9 +486,18 @@ def render_markdown(markdown: str, highlight: bool = True, anchor_prefix: str = 
             and not re.match(r"^\s*>\s?", lines[i])
             and not ("|" in lines[i] and i + 1 < len(lines) and is_table_separator(lines[i + 1]))
         ):
-            paragraph.append(lines[i].strip())
+            raw.append(lines[i])
             i += 1
-        html.append("<p>" + inline(" ".join(paragraph), highlight) + "</p>")
+        # Markdown hard line break: a line ending in two or more spaces (or a
+        # backslash) keeps the next line on a new line, e.g. signature blocks.
+        joined = ""
+        for n, part in enumerate(raw):
+            hard = n < len(raw) - 1 and (part.endswith("  ") or part.rstrip(" ").endswith("\\"))
+            text = part.strip()
+            if hard and text.endswith("\\"):
+                text = text[:-1].rstrip()
+            joined += text + ("\x01" if hard else (" " if n < len(raw) - 1 else ""))
+        html.append("<p>" + inline(joined, highlight).replace("\x01", "<br>") + "</p>")
     return "\n".join(html)
 
 
@@ -785,6 +849,8 @@ def load_package(root: Path, output_override: str | None = None) -> Package:
         landing_md=re.sub(r"^#\s+.+\n", "", landing_md, count=1),
         landing_intro=str(landing_config.get("intro") or config.get("intro") or ""),
         sections=load_sections(root, config, landing_path),
+        show_authoring_metadata=config.get("show_authoring_metadata", True) is not False,
+        simple_reading_layout=config.get("simple_reading_layout", False) is True,
     )
 
 
@@ -798,7 +864,7 @@ def compact_label_badges(labels: list[str]) -> str:
 
 def classification_badge(label: str, class_name: str = "label") -> str:
     level = CLASSIFICATION_LEVELS[label]
-    description = level["description"]
+    description = level["reader_text"]
     visible_label = level["visible_label"]
     return (
         f'<span class="classification-badge {class_name} label-{slug(label)}" '
@@ -817,7 +883,7 @@ def classification_strip(labels: list[str]) -> str:
     label = primary_label(labels)
     if not label:
         return ""
-    descriptions = " ".join(CLASSIFICATION_LEVELS[item]["description"] for item in labels)
+    descriptions = " ".join(CLASSIFICATION_LEVELS[item]["reader_text"] for item in labels)
     return (
         f'<div class="classification-strip strip-{slug(label)}">'
         f'<div class="classification-strip-label">{compact_label_badges(labels)}</div>'
@@ -838,6 +904,13 @@ def section_label_summary(section: Section) -> str:
 
 
 def build_landing(package: Package) -> str:
+    if package.simple_reading_layout:
+        return (
+            f'<section class="hero"><h1>{esc(package.title)}</h1>'
+            f'<p class="audience">{esc(package.audience)}</p>'
+            f'<div class="label-row">{label_badges(package.labels)}</div></section>'
+            f'<section class="ov-block doc-body landing-copy">{render_markdown(package.landing_md)}</section>'
+        )
     total_docs = sum(len(section.documents) for section in package.sections)
     cards = []
     for section in package.sections:
@@ -889,49 +962,50 @@ def build_classification_reference() -> str:
             f"""
 <article class="classification-card">
   <div>{classification_badge(label)}</div>
-  <p>{esc(level["description"])}</p>
-  <small>Sensitivity value: {level["value"]}</small>
+  <p>{esc(level["reader_text"])}</p>
 </article>"""
         )
     return f"""
 <section>
   <h2>Classification Levels</h2>
-  <p>Use these labels to distinguish the handling rule for the overall package from the classification of individual documents inside it.</p>
+  <p>Every document carries one of these labels. It tells you who may see it.</p>
 </section>
 <section>
   <h2>How to read the labels</h2>
-  <p>The package label is the outer envelope: it tells the recipient how the delivered package should be handled. A document label describes the specific item and may be less restricted, including public material inside a Board-confidential package.</p>
+  <p>The label on the package as a whole tells you how to handle the whole file. A document inside it can carry a less restricted label, so a public document can sit inside a confidential package. When in doubt, follow the package label.</p>
 </section>
 <section class="classification-grid">
   {''.join(rows)}
 </section>"""
 
 
-def build_nav_button(doc: Document) -> str:
+def build_nav_button(doc: Document, show_authoring_metadata: bool = True) -> str:
+    source = f'<span class="nav-source">{esc(doc.rel_path)}</span>' if show_authoring_metadata else ""
     return (
         f'<button class="nav-btn" data-panel="{esc(doc.id)}">'
         f'<span class="nav-title">{esc(doc.title)}</span>'
-        f'<span class="nav-source">{esc(doc.rel_path)}</span></button>'
+        f'{source}</button>'
     )
 
 
-def build_section_nav(section: Section) -> str:
+def build_section_nav(section: Section, show_authoring_metadata: bool = True) -> str:
     if section.groups:
         return "".join(
             f'<div class="nav-group">'
             f'<div class="nav-group-head"><strong>{esc(group.title)}</strong>'
             f'{f"<span>{esc(group.description)}</span>" if group.description else ""}</div>'
-            f'{"".join(build_nav_button(doc) for doc in group.documents)}</div>'
+            f'{"".join(build_nav_button(doc, show_authoring_metadata) for doc in group.documents)}</div>'
             for group in section.groups
         )
-    return "".join(build_nav_button(doc) for doc in section.documents)
+    return "".join(build_nav_button(doc, show_authoring_metadata) for doc in section.documents)
 
 
-def build_section_panels(section: Section) -> str:
+def build_section_panels(section: Section, show_authoring_metadata: bool = True, simple_reading_layout: bool = False) -> str:
     panels = []
-    for doc in section.documents:
+    for index, doc in enumerate(section.documents):
+        source = f'<p class="source-path"><span>Source</span> {inline(doc.rel_path)}</p>' if show_authoring_metadata else ""
         label_text = " ".join(doc.labels)
-        search_blob = esc(" ".join([doc.title, doc.rel_path, doc.summary, label_text, md_to_text(doc.body_md), doc.kind]).lower())
+        search_blob = esc(" ".join([doc.title, doc.rel_path if show_authoring_metadata else "", doc.summary, label_text, md_to_text(doc.body_md), doc.kind]).lower())
         summary = f'<p class="doc-summary">{inline(doc.summary)}</p>' if doc.summary else ""
         labels = classification_strip(doc.labels)
         if doc.kind == "pdf":
@@ -940,7 +1014,7 @@ def build_section_panels(section: Section) -> str:
 <section class="panel" id="{esc(doc.id)}" hidden data-search="{search_blob}">
   <div class="panel-head">
     <h2>{inline(doc.title)}</h2>
-    <p class="source-path"><span>Source</span> {inline(doc.rel_path)}</p>
+    {source}
   </div>
   {labels}
   {summary}
@@ -955,28 +1029,51 @@ def build_section_panels(section: Section) -> str:
 
         headings = re.findall(r"^##\s+(.+?)\s*$", doc.body_md, re.M)
         toc = ""
-        if len(headings) >= 4:
+        if len(headings) >= 4 and not simple_reading_layout:
             links = "".join(
                 f'<a href="#{esc(section.id)}/{esc(doc.id)}/{heading_anchor(h, doc.id)}">{esc(re.sub(r"[*]+", "", h))}</a>' for h in headings
             )
             toc = f'<nav class="toc">{links}</nav>'
+        body = render_markdown(doc.body_md, anchor_prefix=doc.id)
+        navigation = ""
+        if simple_reading_layout:
+            parts = re.split(r"(?=^## Reference:)", doc.body_md, maxsplit=1, flags=re.M)
+            if len(parts) == 2:
+                body = render_markdown(parts[0], anchor_prefix=doc.id)
+                body += ('<details class="optional-background"><summary>Background (optional)</summary>'
+                         + render_markdown(parts[1], anchor_prefix=doc.id) + '</details>')
+            links = []
+            if index:
+                previous = section.documents[index - 1]
+                links.append(f'<a href="#{esc(section.id)}/{esc(previous.id)}">← Previous paper</a>')
+            if index + 1 < len(section.documents):
+                following = section.documents[index + 1]
+                links.append(f'<a class="btn-link" href="#{esc(section.id)}/{esc(following.id)}">Next paper →</a>')
+            else:
+                links.append('<a href="#start">Back to Start</a>')
+            navigation = f'<nav class="reading-navigation" aria-label="Reading order">{"".join(links)}</nav>'
+            summary = ""
         panels.append(
             f"""
 <section class="panel" id="{esc(doc.id)}" hidden data-search="{search_blob}">
   <div class="panel-head">
     <h2>{inline(doc.title)}</h2>
-    <p class="source-path"><span>Source</span> {inline(doc.rel_path)}</p>
+    {source}
   </div>
   {labels}
   {summary}
   {toc}
-  <div class="doc-body">{render_markdown(doc.body_md, anchor_prefix=doc.id)}</div>
+  <div class="doc-body">{body}</div>
+  {navigation}
 </section>"""
         )
     return "".join(panels)
 
 
 CSS = """
+.optional-background { margin-top: 24px; border-top: 1px solid var(--line); padding-top: 14px; }
+.optional-background summary { cursor: pointer; font-weight: 600; }
+.reading-navigation { display: flex; justify-content: space-between; align-items: center; gap: 20px; margin-top: 28px; }
 :root {
   --magenta: #ea1572;
   --sapphire: #2e55d1;
@@ -1252,6 +1349,7 @@ main { padding: 26px 30px 60px; min-width: 0; }
 .strip-confidential-staff { background: var(--tangerine); color: var(--slate); }
 .strip-confidential-ayra { background: var(--magenta); }
 .strip-confidential-member { background: var(--sapphire); }
+.label-confidential-executive, .doc-label.label-confidential-executive, .strip-confidential-executive { background: #522973; color: #fff; }
 .strip-confidential-board { background: var(--board-red); }
 .panel-head { display: grid; gap: 5px; margin-bottom: 6px; }
 .panel-head h2 { margin: 0; }
@@ -1361,7 +1459,14 @@ function scrollToAnchor(anchor) {
   if (!anchor) return;
   requestAnimationFrame(() => {
     const target = document.getElementById(anchor);
-    if (target) target.scrollIntoView({ block: "start" });
+    if (target) {
+      let ancestor = target.parentElement;
+      while (ancestor) {
+        if (ancestor.tagName === "DETAILS") ancestor.open = true;
+        ancestor = ancestor.parentElement;
+      }
+      target.scrollIntoView({ block: "start" });
+    }
   });
 }
 
@@ -1519,7 +1624,7 @@ HTML_TEMPLATE = """<!doctype html>
   <main>
     <div class="shell">
       __VIEWS__
-      <p class="footer-note">Generated __STAMP__ from markdown sources in this package using Ayra Briefing Package Viewer · <a href="__BUILD_INSTRUCTIONS_HREF__">Build instructions</a></p>
+      <p class="footer-note">__FOOTER__</p>
     </div>
   </main>
 </div>
@@ -1611,13 +1716,14 @@ def build_html(package: Package) -> str:
     ]
     for section in package.sections:
         tabs.append(f'<button class="tab" data-view="{esc(section.id)}">{esc(section.title)}</button>')
-        nav.append(f'<div class="navpane" id="nav-{esc(section.id)}" hidden>{build_section_nav(section)}</div>')
+        nav.append(f'<div class="navpane" id="nav-{esc(section.id)}" hidden>{build_section_nav(section, package.show_authoring_metadata)}</div>')
         views.append(
             f'<section class="viewpane" id="view-{esc(section.id)}" data-type="docs" hidden>'
-            f'{build_section_panels(section)}</section>'
+            f'{build_section_panels(section, package.show_authoring_metadata, package.simple_reading_layout)}</section>'
         )
     return (
         HTML_TEMPLATE
+        .replace("__FOOTER__", 'Generated __STAMP__ from markdown sources in this package using Ayra Briefing Package Viewer · <a href="__BUILD_INSTRUCTIONS_HREF__">Build instructions</a>' if package.show_authoring_metadata else "Prepared __STAMP__")
         .replace("__TITLE__", esc(package.title))
         .replace("__CSS__", CSS)
         .replace("__JS__", JS)
