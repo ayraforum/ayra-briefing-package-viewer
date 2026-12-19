@@ -33,5 +33,12 @@
     "description": "Confidential to the Board. Use for material restricted to Board review, deliberation, or decision-making.",
     "value": 1.4,
     "reader_text": "Confidential to the Board. For Directors and the Secretary only. Don't forward it."
+  },
+  {
+    "label": "CONFIDENTIAL:EXECUTIVE",
+    "visible_label": "CONFIDENTIAL:EXECUTIVE",
+    "description": "For the Executive Director. Board members may request access when needed.",
+    "value": 1.35,
+    "reader_text": "For the Executive Director. Board members may request access when needed. Do not forward."
   }
 ]

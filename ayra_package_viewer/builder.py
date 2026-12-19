@@ -122,6 +122,8 @@ class Package:
     landing_md: str
     landing_intro: str
     sections: list[Section]
+    show_authoring_metadata: bool = True
+    simple_reading_layout: bool = False
 
 
 def esc(text: Any) -> str:
@@ -847,6 +849,8 @@ def load_package(root: Path, output_override: str | None = None) -> Package:
         landing_md=re.sub(r"^#\s+.+\n", "", landing_md, count=1),
         landing_intro=str(landing_config.get("intro") or config.get("intro") or ""),
         sections=load_sections(root, config, landing_path),
+        show_authoring_metadata=config.get("show_authoring_metadata", True) is not False,
+        simple_reading_layout=config.get("simple_reading_layout", False) is True,
     )
 
 
@@ -900,6 +904,13 @@ def section_label_summary(section: Section) -> str:
 
 
 def build_landing(package: Package) -> str:
+    if package.simple_reading_layout:
+        return (
+            f'<section class="hero"><h1>{esc(package.title)}</h1>'
+            f'<p class="audience">{esc(package.audience)}</p>'
+            f'<div class="label-row">{label_badges(package.labels)}</div></section>'
+            f'<section class="ov-block doc-body landing-copy">{render_markdown(package.landing_md)}</section>'
+        )
     total_docs = sum(len(section.documents) for section in package.sections)
     cards = []
     for section in package.sections:
@@ -968,31 +979,33 @@ def build_classification_reference() -> str:
 </section>"""
 
 
-def build_nav_button(doc: Document) -> str:
+def build_nav_button(doc: Document, show_authoring_metadata: bool = True) -> str:
+    source = f'<span class="nav-source">{esc(doc.rel_path)}</span>' if show_authoring_metadata else ""
     return (
         f'<button class="nav-btn" data-panel="{esc(doc.id)}">'
         f'<span class="nav-title">{esc(doc.title)}</span>'
-        f'<span class="nav-source">{esc(doc.rel_path)}</span></button>'
+        f'{source}</button>'
     )
 
 
-def build_section_nav(section: Section) -> str:
+def build_section_nav(section: Section, show_authoring_metadata: bool = True) -> str:
     if section.groups:
         return "".join(
             f'<div class="nav-group">'
             f'<div class="nav-group-head"><strong>{esc(group.title)}</strong>'
             f'{f"<span>{esc(group.description)}</span>" if group.description else ""}</div>'
-            f'{"".join(build_nav_button(doc) for doc in group.documents)}</div>'
+            f'{"".join(build_nav_button(doc, show_authoring_metadata) for doc in group.documents)}</div>'
             for group in section.groups
         )
-    return "".join(build_nav_button(doc) for doc in section.documents)
+    return "".join(build_nav_button(doc, show_authoring_metadata) for doc in section.documents)
 
 
-def build_section_panels(section: Section) -> str:
+def build_section_panels(section: Section, show_authoring_metadata: bool = True, simple_reading_layout: bool = False) -> str:
     panels = []
-    for doc in section.documents:
+    for index, doc in enumerate(section.documents):
+        source = f'<p class="source-path"><span>Source</span> {inline(doc.rel_path)}</p>' if show_authoring_metadata else ""
         label_text = " ".join(doc.labels)
-        search_blob = esc(" ".join([doc.title, doc.rel_path, doc.summary, label_text, md_to_text(doc.body_md), doc.kind]).lower())
+        search_blob = esc(" ".join([doc.title, doc.rel_path if show_authoring_metadata else "", doc.summary, label_text, md_to_text(doc.body_md), doc.kind]).lower())
         summary = f'<p class="doc-summary">{inline(doc.summary)}</p>' if doc.summary else ""
         labels = classification_strip(doc.labels)
         if doc.kind == "pdf":
@@ -1001,7 +1014,7 @@ def build_section_panels(section: Section) -> str:
 <section class="panel" id="{esc(doc.id)}" hidden data-search="{search_blob}">
   <div class="panel-head">
     <h2>{inline(doc.title)}</h2>
-    <p class="source-path"><span>Source</span> {inline(doc.rel_path)}</p>
+    {source}
   </div>
   {labels}
   {summary}
@@ -1016,28 +1029,51 @@ def build_section_panels(section: Section) -> str:
 
         headings = re.findall(r"^##\s+(.+?)\s*$", doc.body_md, re.M)
         toc = ""
-        if len(headings) >= 4:
+        if len(headings) >= 4 and not simple_reading_layout:
             links = "".join(
                 f'<a href="#{esc(section.id)}/{esc(doc.id)}/{heading_anchor(h, doc.id)}">{esc(re.sub(r"[*]+", "", h))}</a>' for h in headings
             )
             toc = f'<nav class="toc">{links}</nav>'
+        body = render_markdown(doc.body_md, anchor_prefix=doc.id)
+        navigation = ""
+        if simple_reading_layout:
+            parts = re.split(r"(?=^## Reference:)", doc.body_md, maxsplit=1, flags=re.M)
+            if len(parts) == 2:
+                body = render_markdown(parts[0], anchor_prefix=doc.id)
+                body += ('<details class="optional-background"><summary>Background (optional)</summary>'
+                         + render_markdown(parts[1], anchor_prefix=doc.id) + '</details>')
+            links = []
+            if index:
+                previous = section.documents[index - 1]
+                links.append(f'<a href="#{esc(section.id)}/{esc(previous.id)}">← Previous paper</a>')
+            if index + 1 < len(section.documents):
+                following = section.documents[index + 1]
+                links.append(f'<a class="btn-link" href="#{esc(section.id)}/{esc(following.id)}">Next paper →</a>')
+            else:
+                links.append('<a href="#start">Back to Start</a>')
+            navigation = f'<nav class="reading-navigation" aria-label="Reading order">{"".join(links)}</nav>'
+            summary = ""
         panels.append(
             f"""
 <section class="panel" id="{esc(doc.id)}" hidden data-search="{search_blob}">
   <div class="panel-head">
     <h2>{inline(doc.title)}</h2>
-    <p class="source-path"><span>Source</span> {inline(doc.rel_path)}</p>
+    {source}
   </div>
   {labels}
   {summary}
   {toc}
-  <div class="doc-body">{render_markdown(doc.body_md, anchor_prefix=doc.id)}</div>
+  <div class="doc-body">{body}</div>
+  {navigation}
 </section>"""
         )
     return "".join(panels)
 
 
 CSS = """
+.optional-background { margin-top: 24px; border-top: 1px solid var(--line); padding-top: 14px; }
+.optional-background summary { cursor: pointer; font-weight: 600; }
+.reading-navigation { display: flex; justify-content: space-between; align-items: center; gap: 20px; margin-top: 28px; }
 :root {
   --magenta: #ea1572;
   --sapphire: #2e55d1;
@@ -1313,6 +1349,7 @@ main { padding: 26px 30px 60px; min-width: 0; }
 .strip-confidential-staff { background: var(--tangerine); color: var(--slate); }
 .strip-confidential-ayra { background: var(--magenta); }
 .strip-confidential-member { background: var(--sapphire); }
+.label-confidential-executive, .doc-label.label-confidential-executive, .strip-confidential-executive { background: #522973; color: #fff; }
 .strip-confidential-board { background: var(--board-red); }
 .panel-head { display: grid; gap: 5px; margin-bottom: 6px; }
 .panel-head h2 { margin: 0; }
@@ -1422,7 +1459,14 @@ function scrollToAnchor(anchor) {
   if (!anchor) return;
   requestAnimationFrame(() => {
     const target = document.getElementById(anchor);
-    if (target) target.scrollIntoView({ block: "start" });
+    if (target) {
+      let ancestor = target.parentElement;
+      while (ancestor) {
+        if (ancestor.tagName === "DETAILS") ancestor.open = true;
+        ancestor = ancestor.parentElement;
+      }
+      target.scrollIntoView({ block: "start" });
+    }
   });
 }
 
@@ -1580,7 +1624,7 @@ HTML_TEMPLATE = """<!doctype html>
   <main>
     <div class="shell">
       __VIEWS__
-      <p class="footer-note">Generated __STAMP__ from markdown sources in this package using Ayra Briefing Package Viewer · <a href="__BUILD_INSTRUCTIONS_HREF__">Build instructions</a></p>
+      <p class="footer-note">__FOOTER__</p>
     </div>
   </main>
 </div>
@@ -1672,13 +1716,14 @@ def build_html(package: Package) -> str:
     ]
     for section in package.sections:
         tabs.append(f'<button class="tab" data-view="{esc(section.id)}">{esc(section.title)}</button>')
-        nav.append(f'<div class="navpane" id="nav-{esc(section.id)}" hidden>{build_section_nav(section)}</div>')
+        nav.append(f'<div class="navpane" id="nav-{esc(section.id)}" hidden>{build_section_nav(section, package.show_authoring_metadata)}</div>')
         views.append(
             f'<section class="viewpane" id="view-{esc(section.id)}" data-type="docs" hidden>'
-            f'{build_section_panels(section)}</section>'
+            f'{build_section_panels(section, package.show_authoring_metadata, package.simple_reading_layout)}</section>'
         )
     return (
         HTML_TEMPLATE
+        .replace("__FOOTER__", 'Generated __STAMP__ from markdown sources in this package using Ayra Briefing Package Viewer · <a href="__BUILD_INSTRUCTIONS_HREF__">Build instructions</a>' if package.show_authoring_metadata else "Prepared __STAMP__")
         .replace("__TITLE__", esc(package.title))
         .replace("__CSS__", CSS)
         .replace("__JS__", JS)
